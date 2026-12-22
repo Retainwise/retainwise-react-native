@@ -1,0 +1,61 @@
+# On every push and pull request: types, tests and the package build, then a new Expo app installs the packed
+# package and bundles it for iOS and Android (Metro), the way an app would.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Types, tests and build (prepack), then the package file
+        run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: '*.tgz'
+  expo-bundle:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: pkg
+      - name: Create an Expo app, install the package, bundle it for iOS and Android
+        run: |
+          npx --yes create-expo-app@latest demo --template blank-typescript
+          cd demo
+          npx expo install @react-native-async-storage/async-storage
+          npm install ../pkg/*.tgz
+          cat > App.tsx <<'TSX'
+          import { Text, View } from 'react-native';
+          import { RetainwiseProvider, Retainwise, useRetainwiseScreen } from '@retainwise/react-native';
+
+          function Home() {
+            useRetainwiseScreen('Home');
+            return <View><Text onPress={() => Retainwise.track('Pressed')}>retainwise {Retainwise.version}</Text></View>;
+          }
+
+          export default function App() {
+            return (
+              <RetainwiseProvider apiKey="pk_test_replace_me" apiHost="https://api.retainwise.io" user={{ id: 'u_1', plan: 'Growth' }}>
+                <Home />
+              </RetainwiseProvider>
+            );
+          }
+          TSX
+          npx tsc --noEmit
+          npx expo export --platform ios --platform android --output-dir dist
+          ls dist/_expo/static/js/*

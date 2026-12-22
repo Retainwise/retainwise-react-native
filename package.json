@@ -1,0 +1,85 @@
+{
+  "name": "@retainwise/react-native",
+  "version": "0.1.0",
+  "description": "In-app NPS and feedback surveys for React Native and Expo apps, by retainwise.",
+  "license": "MIT",
+  "author": "retainwise <hello@retainwise.io>",
+  "homepage": "https://retainwise.io/docs/react-native/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/retainwise/retainwise-react-native.git"
+  },
+  "bugs": "https://github.com/retainwise/retainwise-react-native/issues",
+  "keywords": [
+    "react-native",
+    "expo",
+    "nps",
+    "survey",
+    "feedback",
+    "in-app survey",
+    "csat",
+    "ces",
+    "retainwise"
+  ],
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "react-native": "src/index.ts",
+  "source": "src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "react-native": "./src/index.ts",
+      "default": "./lib/index.js"
+    },
+    "./core": {
+      "types": "./lib/core/index.d.ts",
+      "default": "./lib/core/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "src",
+    "!src/__tests__",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf lib && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "jest",
+    "test:live": "RETAINWISE_LIVE=1 jest src/__tests__/live.test.ts",
+    "prepack": "npm run typecheck && npm test && npm run build"
+  },
+  "peerDependencies": {
+    "react": ">=18.2.0",
+    "react-native": ">=0.73.0",
+    "@react-native-async-storage/async-storage": ">=1.17.0",
+    "expo-audio": ">=0.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@react-native-async-storage/async-storage": {
+      "optional": true
+    },
+    "expo-audio": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@react-native-async-storage/async-storage": "^3.2.1",
+    "@react-native/babel-preset": "^0.89.1",
+    "@react-native/jest-preset": "^0.89.1",
+    "@testing-library/react-native": "^14.1.1",
+    "@types/jest": "^30.0.0",
+    "@types/react": "^19.3.4",
+    "jest": "^30.5.2",
+    "react": "^19.3.1",
+    "react-native": "^0.89.1",
+    "test-renderer": "^1.3.3",
+    "typescript": "^7.1.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

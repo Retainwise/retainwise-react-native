@@ -1,0 +1,26 @@
+{
+  "name": "retainwise-react-native-example",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "ios": "expo start --ios",
+    "android": "expo start --android"
+  },
+  "dependencies": {
+    "@react-native-async-storage/async-storage": "*",
+    "@react-navigation/native": "^7.0.0",
+    "@react-navigation/native-stack": "^7.0.0",
+    "@retainwise/react-native": "file:..",
+    "expo": "*",
+    "expo-application": "*",
+    "expo-audio": "*",
+    "expo-file-system": "*",
+    "expo-localization": "*",
+    "react": "*",
+    "react-native": "*",
+    "react-native-safe-area-context": "*",
+    "react-native-screens": "*"
+  }
+}

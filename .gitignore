@@ -1,0 +1,7 @@
+node_modules/
+lib/
+coverage/
+*.tgz
+.expo/
+example/node_modules/
+example/.expo/
