@@ -23,7 +23,7 @@ export const STRINGS: Record<'en' | 'fr' | 'de' | 'es', Strings> = {
     vDone: 'Voice note recorded, {time} long. You can play it, record again or send it.', vMax: 'Recording stopped at the 2 minute limit.', vLeft: '{time} left',
     vAsk: 'No microphone yet. Tap Record a voice note to allow it, or type instead.',
     vBlocked: 'Microphone access is off for this app. Allow it in Settings, then tap Record a voice note again. Or type instead.',
-    vShort: 'That was too short. Try again.', vGone: 'Voice note deleted.', vNone: 'Microphone not available — type instead.', vFinish: 'Stop the recording first.',
+    vShort: 'That was too short. Try again.', vGone: 'Voice note deleted.', vNone: 'Microphone not available. Type instead.', vFinish: 'Stop the recording first.',
     vSettings: 'Open Settings'
   },
   fr: {
