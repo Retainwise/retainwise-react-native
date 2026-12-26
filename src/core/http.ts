@@ -1,4 +1,4 @@
-export const SDK_VERSION = '0.1.0';
+export const SDK_VERSION = '0.2.0';
 export const CLIENT_HEADER = 'react-native/' + SDK_VERSION;
 
 export interface ApiErrorBody { code?: string; message?: string; field?: string; request_id?: string }
@@ -55,4 +55,25 @@ export async function post(fetchFn: FetchLike, apiHost: string, key: string, pat
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/** Recordings go up outside the queue, so a slow line may take longer (as in the browser widget). */
+export const UPLOAD_TIMEOUT_MS = 60000;
+
+/** POST a recording's file as it is (path has its facts in the query). false: the file is gone. Throws like post(). */
+export async function upload(
+  send: (url: string, headers: Record<string, string>, uri: string, timeoutMs: number) => Promise<{ status: number; json: any } | null>,
+  apiHost: string, key: string, path: string, uri: string
+): Promise<boolean> {
+  let r;
+  try {
+    r = await send(apiHost + '/api/v1/' + path, {
+      'Content-Type': 'audio/mp4', Accept: 'application/json', 'X-Retainwise-Key': key, 'X-Retainwise-Client': CLIENT_HEADER
+    }, uri, UPLOAD_TIMEOUT_MS);
+  } catch (e) {
+    throw new RetainwiseHttpError(0, null, 'Network error: ' + (e instanceof Error ? e.message : String(e)));
+  }
+  if (!r) return false;
+  if (r.status < 200 || r.status > 299) throw new RetainwiseHttpError(r.status, (r.json && r.json.error) || null, 'HTTP ' + r.status);
+  return true;
 }

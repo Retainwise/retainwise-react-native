@@ -14,6 +14,7 @@ export { RetainwiseClient, DEFAULT_API_HOST } from './core/client';
 export type { RetainwiseConfig, ShowOptions, DeviceInfo, ClientDeps } from './core/client';
 export { MemoryStorage } from './core/storage';
 export type { Storage } from './core/storage';
+export type { Recordings, VoiceClip } from './core/voice';
 export { SDK_VERSION } from './core/http';
 export type {
   Survey, Question, QuestionType, Appearance, Answers, AnswerValue, Traits, RetainwiseEvent, EventPayload, Listener, Subscription

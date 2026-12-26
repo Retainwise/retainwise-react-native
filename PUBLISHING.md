@@ -11,7 +11,7 @@
    npm publish --access public # scoped packages are private unless --access public
    ```
 
-4. Tag the commit (`git tag 0.1.1 && git push origin 0.1.1`) and create a GitHub release with the CHANGELOG entry.
+4. Tag the commit (`git tag 0.2.0 && git push origin 0.2.0`) and create a GitHub release with the CHANGELOG entry.
 
 Later, npm trusted publishing from GitHub Actions can replace step 3 (no token; add `--provenance`).
 
@@ -20,4 +20,5 @@ To withdraw a broken release within 72 hours: `npm unpublish @retainwise/react-n
 
 Before 1.0, also check by hand in Expo Go on an iPhone and an Android phone: the bottom sheet and the centred card,
 every question type ("Preview every question type" in `example/`), dark mode, a large text size, VoiceOver and
-TalkBack, the keyboard over the text question, a voice note, and airplane mode then back (answers arrive).
+TalkBack, the keyboard over the text question, a voice note (record, play, delete, record again, send, then hear it and
+read it in retainwise), and airplane mode then back (answers and a voice note arrive).

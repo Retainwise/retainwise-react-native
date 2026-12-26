@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Dimensions, Image, Linking, StyleSheet, TextInput, View, type KeyboardTypeOptions } from 'react-native';
 import type { AnswerValue, ContactField, Question, Traits } from '../core/types';
 import type { Strings } from '../core/strings';
-import { EMAIL_RE, openable, personal, phoneOk, voiceAnswer } from '../core/util';
+import { EMAIL_RE, openable, personal, phoneOk, placeholder, voiceAnswer } from '../core/util';
+import type { VoiceClip } from '../core/voice';
 import { Choice, Footer, Primary, Quiet, T, TAP } from './parts';
 import type { Theme } from './theme';
-import { VoiceNote, voiceAvailable, type VoiceState } from './voice';
+import { VoiceNote, voiceAvailable, type TakeClip, type VoiceState } from './voice';
 
 export interface QuestionProps {
   q: Question;
@@ -19,10 +20,10 @@ export interface QuestionProps {
   label: string;
   traits: Traits;
   apiHost: string;
-  /** voice notes switched on for this app (configure({ voiceNotes: true })) */
+  /** voice notes switched on for this app (configure({ voiceNotes: true })), and the server takes them */
   voice: boolean;
   org?: string;
-  onAnswer: (value?: AnswerValue) => void;
+  onAnswer: (value?: AnswerValue, clip?: VoiceClip | null) => void;
 }
 
 /** A short pause after a tap so the selection is seen before the next question (as in the widget). */
@@ -212,7 +213,8 @@ export function MultiQuestion({ q, theme, t, step, label, onAnswer }: QuestionPr
 export function TextQuestion({ q, theme, t, step, last, label, voice, org, onAnswer }: QuestionProps) {
   const [text, setText] = useState('');
   const [v, setV] = useState<VoiceState>({ has: false, recording: false, seconds: 0 });
-  const withVoice = !!q.voice && voice && voiceAvailable();
+  const take: TakeClip = useRef<(() => VoiceClip | null) | null>(null);
+  const [withVoice] = useState(() => !!q.voice && voice && voiceAvailable()); // decided once: never pulled away mid-recording
   const disabled = v.recording || (!!q.required && !text.trim() && !v.has);
   return (
     <View>
@@ -221,21 +223,21 @@ export function TextQuestion({ q, theme, t, step, last, label, voice, org, onAns
         accessibilityLabel={label}
         value={text}
         onChangeText={setText}
-        placeholder={q.placeholder || t.type}
+        placeholder={placeholder(q.placeholder, withVoice, t.type)}
         placeholderTextColor={theme.mu}
         multiline
         maxLength={5000}
         textAlignVertical="top"
         style={[st.input, st.textarea, { color: theme.fg, backgroundColor: theme.bg, borderColor: theme.ln, borderRadius: theme.ri, fontFamily: theme.fontFamily }]}
       />
-      {withVoice ? <VoiceNote theme={theme} t={t} org={org} onChange={setV} /> : null}
+      {withVoice ? <VoiceNote theme={theme} t={t} org={org} take={take} onChange={setV} /> : null}
       <Footer theme={theme} step={step}>
         <Primary
           theme={theme}
           testID="rw-next"
           label={last ? t.submit : t.next}
           disabled={disabled}
-          onPress={() => onAnswer(v.has ? voiceAnswer(text, v.seconds) : text.trim().slice(0, 5000))}
+          onPress={() => onAnswer(v.has ? voiceAnswer(text, v.seconds) : text.trim().slice(0, 5000), v.has && take.current ? take.current() : null)}
         />
       </Footer>
     </View>

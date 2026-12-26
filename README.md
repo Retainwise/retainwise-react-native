@@ -6,9 +6,9 @@ In-app NPS and feedback surveys for React Native and Expo apps. Hear why custome
 - Renders surveys itself with React Native components: a bottom sheet (or a centred card), your survey's colours,
   radius and dark mode, every question type, the survey's language.
 - Answers are saved after each question and kept on the device when the network fails, then sent later.
-- Optional voice notes on open questions (with `expo-audio`); the audio never leaves the phone.
+- Optional voice notes on open questions (with `expo-audio`): you play them in retainwise and read them written out.
 
-> Version 0.1.0 is a beta. Its 66 tests run on every change, and each change is bundled into a new Expo app
+> Version 0.2.0 is a beta. Its 90 tests run on every change, and each change is bundled into a new Expo app
 > (GitHub Actions). It has not yet been tried by hand on many phones: please report anything that looks wrong in Issues.
 
 ## Install
@@ -189,20 +189,35 @@ later if the network is down).
 
 ## Voice notes
 
-Open questions with "Allow voice notes" can be answered by recording a short note (up to 2 minutes). It works the
-same as on the web: the microphone is asked for only when the person taps **Record a voice note**, the audio
-stays on the phone (they can play it back, delete it or record again) and is deleted when the survey moves on or
-closes. What is sent is text: `Voice note (0:12)`, or what they typed, a blank line, then `Voice note (0:12)`.
+Open questions with "Let people answer with a voice note" can be answered by recording a short note (up to 2 minutes).
+You play it in retainwise and read it written out. It works the same as on the web:
+
+- **When it records.** The microphone is asked for only when the person taps **Record a voice note**, and released as
+  soon as they stop. They can play the note, delete it or record it again. Nothing is sent until they press Next or
+  Submit. If they delete it or close the survey first, the recording is deleted.
+- **What is sent.** First the answer, as text: `Voice note (0:12)`, or what they typed, a blank line, then
+  `Voice note (0:12)`. Then the recording (AAC in an .m4a file, about 0.25 MB a minute), to your data region over https.
+  It is stored encrypted there, and its words are added to the answer.
+- **On a bad network.** The recording goes up on its own, so the survey and the other answers never wait for it. If it
+  fails it is tried again after 3, 15 and 60 seconds, then every 5 minutes and when the app is opened again, for an
+  hour. Offline, it waits with its answer and goes when that is saved, also after a restart.
+- **If it never gets through,** the recording is deleted from the phone and the answer stays as text: you see
+  `Voice note (0:12)` with nothing to play. The server takes a recording for 2 hours after the survey's first saved
+  answer, so a phone that is offline for longer loses it.
+- If retainwise can't take recordings, the button goes away and people type.
+
+The recording is personal data. When you turn voice notes on, add **Audio Data** to your App Store privacy answers and
+**Voice or sound recordings** to Google Play's Data safety form, and make sure your privacy notice covers it.
 
 Voice notes need three things, otherwise there is simply no button and typing works as usual:
 
 1. `expo-audio` installed (Expo's current audio library; it is in Expo Go). In a bare app, install the Expo
-   modules first (`npx install-expo-modules`). `expo-file-system` is recommended too, so the recording file is
-   deleted at once (otherwise the system clears it from the cache later).
+   modules first (`npx install-expo-modules`). `expo-file-system` deletes the recording from the phone once it is sent
+   or not wanted. Expo apps have it already; without it the file stays in the app's cache until the system clears it.
 2. The microphone permission declared. Expo: add the plugin in `app.json`, which sets iOS
    `NSMicrophoneUsageDescription` and Android `RECORD_AUDIO`:
    ```json
-   { "expo": { "plugins": [["expo-audio", { "microphonePermission": "Record a voice note to answer a survey, if you choose to." }]] } }
+   { "expo": { "plugins": [["expo-audio", { "microphonePermission": "To answer a survey with a voice note. It is sent with your answer and written out as text." }]] } }
    ```
    Bare: add `NSMicrophoneUsageDescription` to `Info.plist` and
    `<uses-permission android:name="android.permission.RECORD_AUDIO" />` to `AndroidManifest.xml`.
@@ -221,7 +236,7 @@ the system won't ask again, a note says to allow it in Settings, with a button t
 - **App facts on every call:** `platform` (`ios` / `android` from `Platform.OS`), the current `screen`,
   `app_version`, `os_version` and `device` (`phone` / `tablet`) go with every request, so displays and answers are
   labelled "In the iOS app" / "In the Android app" with the screen they showed on. Every request also sends
-  `X-Retainwise-Client: react-native/0.1.0`. "Who is asking" (ids, screen) is stamped when you make a call, not
+  `X-Retainwise-Client: react-native/0.2.0`. "Who is asking" (ids, screen) is stamped when you make a call, not
   when it is sent.
 - **One queue:** all requests run one after another, so `identify` reaches the server before the next check and
   answers arrive in order. A slow API is given up on after 10 seconds.
@@ -229,7 +244,8 @@ the system won't ask again, a note says to allow it in Settings, with a button t
   once more with `completed: true`. Closing an unfinished survey records a dismissal.
 - **Offline:** answers that fail with a network error or a 5xx are kept (memory and storage) and retried with
   backoff (2 s, 5 s, 15 s… up to 5 minutes), on the next launch and whenever the app returns to the foreground.
-  A 4xx is never retried. Kept answers are dropped after 7 days. Nothing else is stored.
+  A 4xx is never retried. Kept answers are dropped after 7 days. A voice note waiting to be sent is kept too.
+  Nothing else is stored.
 - **Stored on the device:** the anonymous id (`a_` + 32 hex), the user id and hash, `set()` language/country,
   visit timestamps (for "after N seconds" rules) and unsent answers. `reset()` clears the identity.
 - **Wrong region:** if the key belongs to another region, the server says so and the SDK stops sending (logged

@@ -69,6 +69,11 @@ export function openable(u: unknown): u is string {
   return linkOk(u) && /^https?:\/\//i.test(u);
 }
 
+/** The answer box's placeholder. One that talks about voice is not used when no voice note can be left. */
+export function placeholder(own: string | undefined, voice: boolean, fallback: string): string {
+  return !own || (!voice && /voice|vocal|sprach|voz/i.test(own)) ? fallback : own;
+}
+
 /** The text saved for a voice answer: what they typed, then "Voice note (0:12)". Fixed English on purpose: the app reads it. */
 export function voiceAnswer(typed: string | undefined | null, seconds: number): string {
   const t = String(typed || '').trim();

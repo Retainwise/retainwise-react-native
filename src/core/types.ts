@@ -70,6 +70,8 @@ export interface Appearance {
   /** Free plans: where the "Powered by retainwise" badge links to (https). */
   badge?: string;
   font?: Font;
+  /** The company's privacy notice, shown under the survey: an https link and an optional line. */
+  privacy?: { url: string; text?: string };
   /** Logo asset id, served from {apiHost}/media/{id}. */
   logo?: string;
   /** Custom CSS for the browser widget. Not used on mobile. */

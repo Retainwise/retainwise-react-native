@@ -2,13 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { fill, type Strings } from '../core/strings';
 import { clock } from '../core/util';
+import type { VoiceClip } from '../core/voice';
+import { recordings } from '../native/recordings';
 import { T, TAP } from './parts';
 import type { Theme } from './theme';
 
 /*
  * Voice notes on open questions (voice: true), the same rules as the browser widget (docs/SDK.md, Voice notes):
- * the microphone is asked for only when "Record a voice note" is pressed, the audio stays on the device and is
- * deleted when the survey moves on or closes, and the answer sent is text: "Voice note (0:12)".
+ * the microphone is asked for only when "Record a voice note" is pressed. The person can play the recording, delete it
+ * or record again; it leaves the phone only when they send their answer (take, then core/voice.ts) and is deleted when
+ * they don't. The answer itself is text: "Voice note (0:12)".
  *
  * Uses the optional peer dependency expo-audio (Expo's current audio library; expo-av is the older one). Without
  * it, or without configure({ voiceNotes: true }), there is no button and typing works as usual.
@@ -34,7 +37,6 @@ interface PlayerLike {
 interface ExpoAudio {
   useAudioRecorder(options: unknown): RecorderLike;
   useAudioRecorderState(recorder: RecorderLike, interval?: number): { isRecording?: boolean; durationMillis?: number; metering?: number };
-  RecordingPresets: Record<string, Record<string, unknown>>;
   requestRecordingPermissionsAsync?: () => Promise<Perm>;
   AudioModule?: { requestRecordingPermissionsAsync?: () => Promise<Perm> };
   setAudioModeAsync(mode: Record<string, unknown>): Promise<void>;
@@ -56,19 +58,21 @@ export function voiceAvailable(): boolean { return !!loadAudio(); }
 /** For tests. */
 export function _resetAudio(): void { audio = undefined; }
 
-/** The recording file is removed when it is no longer needed (expo-file-system when installed; else the OS clears the cache). */
-function removeFile(uri: string | null): void {
-  if (!uri) return;
-  try {
-    const fs = require('expo-file-system');
-    if (fs && typeof fs.File === 'function') { try { new fs.File(uri).delete(); return; } catch (e) { /* fall through */ } }
-    if (fs && typeof fs.deleteAsync === 'function') { fs.deleteAsync(uri, { idempotent: true }).catch(() => undefined); return; }
-  } catch (e) { /* not installed */ }
-  try {
-    const legacy = require('expo-file-system/legacy');
-    if (legacy && typeof legacy.deleteAsync === 'function') legacy.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
-  } catch (e) { /* not installed */ }
-}
+/**
+ * AAC in an .m4a file, one channel, 32 kbps: 2 minutes is about 0.5 MB, and the server takes 990 KB. Not one of
+ * expo-audio's presets: on Android LOW_QUALITY records AMR, which browsers can't play, and HIGH_QUALITY is too big.
+ */
+export const RECORDING = {
+  extension: '.m4a', sampleRate: 22050, numberOfChannels: 1, bitRate: 32000, isMeteringEnabled: true,
+  android: { outputFormat: 'mpeg4', audioEncoder: 'aac' },
+  ios: { outputFormat: 'aac ', audioQuality: 64, linearPCMBitDepth: 16, linearPCMIsBigEndian: false, linearPCMIsFloat: false },
+  web: { mimeType: 'audio/webm', bitsPerSecond: 32000 }
+};
+
+const removeFile = (uri: string | null) => { if (uri) recordings.remove(uri); };
+
+/** Filled by the recorder: hands over the recording to send with the answer, or null when there is none. */
+export type TakeClip = { current: (() => VoiceClip | null) | null };
 
 export interface VoiceState { has: boolean; recording: boolean; seconds: number }
 
@@ -79,15 +83,30 @@ const BARS = 28;
 
 function say(msg: string) { try { AccessibilityInfo.announceForAccessibility(msg); } catch (e) { /* ignore */ } }
 
-export function VoiceNote(props: { theme: Theme; t: Strings; org?: string; onChange: (s: VoiceState) => void }) {
+export function VoiceNote(props: { theme: Theme; t: Strings; org?: string; take: TakeClip; onChange: (s: VoiceState) => void }) {
   const A = loadAudio();
   if (!A) return null;
   return <Recorder {...props} A={A} />;
 }
 
-function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; t: Strings; org?: string; onChange: (s: VoiceState) => void }) {
-  const preset = A.RecordingPresets.LOW_QUALITY || A.RecordingPresets.HIGH_QUALITY || {};
-  const recorder = A.useAudioRecorder({ ...preset, isMeteringEnabled: true });
+/** The whole recording squeezed into n bars (0 to 1), scaled so a quiet voice still has a shape. */
+function squeeze(levels: number[], bars: number): number[] {
+  const n = levels.length;
+  const out: number[] = [];
+  let top = 0.0001;
+  for (let j = 0; j < bars; j++) {
+    const a = Math.floor((j * n) / bars);
+    const b = Math.max(a + 1, Math.floor(((j + 1) * n) / bars));
+    let m = 0;
+    for (let k = a; k < b && k < n; k++) m = Math.max(m, levels[k]);
+    out.push(m);
+    top = Math.max(top, m);
+  }
+  return out.map((v) => (n ? v / top : 0.15));
+}
+
+function Recorder({ A, theme, t, org, take, onChange }: { A: ExpoAudio; theme: Theme; t: Strings; org?: string; take: TakeClip; onChange: (s: VoiceState) => void }) {
+  const recorder = A.useAudioRecorder(RECORDING);
   const rs = A.useAudioRecorderState(recorder, 100);
   const [stage, setStageState] = useState<Stage>('idle');
   const [hard, setHard] = useState(false);
@@ -97,6 +116,8 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
   const [playing, setPlaying] = useState(false);
   const [at, setAt] = useState(0);
   const uri = useRef<string | null>(null);
+  /** The file being recorded, known before the recorder is gone (reading it from a released recorder throws). */
+  const live = useRef<string | null>(null);
   const t0 = useRef(0);
   const stopT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -116,7 +137,7 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
   useEffect(() => {
     if (stage !== 'rec' || typeof rs.metering !== 'number') return;
     const lvl = Math.max(0.06, Math.min(1, (rs.metering + 60) / 60));
-    setLevels((l) => l.concat(lvl).slice(-600));
+    setLevels((l) => l.concat(lvl).slice(-10 * MAX - 100));
   }, [rs.metering, rs.durationMillis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stopPlayer = useCallback(() => {
@@ -155,8 +176,8 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
     setStage('saving');
     try { await recorder.stop(); } catch (e) { /* ignore */ }
     try { await A.setAudioModeAsync({ allowsRecording: false }); } catch (e) { /* ignore */ }
-    if (dead.current) { removeFile(recorder.uri); return; }
-    uri.current = recorder.uri || null;
+    if (dead.current) { removeFile(live.current); return; }
+    uri.current = recorder.uri || live.current;
     if (!uri.current || length < 0.6) {
       removeFile(uri.current);
       uri.current = null;
@@ -192,6 +213,7 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
     try {
       await A.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
+      live.current = dead.current ? null : recorder.uri;
       if (dead.current || (stageRef.current as Stage) !== 'asking') { try { await A.setAudioModeAsync({ allowsRecording: false }); } catch (e) { /* ignore */ } return; }
       recorder.record();
     } catch (e) {
@@ -256,13 +278,22 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
     dead.current = true;
     clearTimers();
     if (stageRef.current === 'rec' || stageRef.current === 'saving') {
-      recorder.stop().catch(() => undefined).then(() => removeFile(recorder.uri));
+      const file = live.current;
+      recorder.stop().catch(() => undefined).then(() => removeFile(file));
       A.setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
     }
     stopPlayer();
     removeFile(uri.current);
     uri.current = null;
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sending: the file is no longer ours to delete.
+  take.current = () => {
+    if (stageRef.current !== 'review' || !uri.current) return null;
+    const clip = { uri: uri.current, peaks: squeeze(levels, 48).map((v) => Math.round(v * 100)) };
+    uri.current = null;
+    return clip;
+  };
 
   const consent = org ? fill(t.vConsent, { org }) : t.vConsentAny;
   const note = stage === 'none' ? t.vNone : stage === 'denied' ? (hard ? t.vBlocked : t.vAsk) : consent;
@@ -274,18 +305,7 @@ function Recorder({ A, theme, t, org, onChange }: { A: ExpoAudio; theme: Theme; 
     const last = levels.slice(-BARS);
     bars = new Array(BARS - last.length).fill(0).concat(last);
   } else {
-    const n = levels.length;
-    const out: number[] = [];
-    let top = 0.0001;
-    for (let j = 0; j < BARS; j++) {
-      const a = Math.floor((j * n) / BARS);
-      const b = Math.max(a + 1, Math.floor(((j + 1) * n) / BARS));
-      let m = 0;
-      for (let k = a; k < b && k < n; k++) m = Math.max(m, levels[k]);
-      out.push(m);
-      top = Math.max(top, m);
-    }
-    bars = out.map((v) => (n ? v / top : 0.15));
+    bars = squeeze(levels, BARS);
   }
   const progress = stage === 'review' && secs ? at / secs : -1;
 

@@ -38,7 +38,7 @@ describe('configure and the queue', () => {
     expect(url).toBe('https://api.in.retainwise.io/api/v1/surveys/eligible');
     expect(init.method).toBe('POST');
     expect(init.headers['X-Retainwise-Key']).toBe(KEY);
-    expect(init.headers['X-Retainwise-Client']).toBe('react-native/0.1.0');
+    expect(init.headers['X-Retainwise-Client']).toBe('react-native/0.2.0');
   });
 
   it('defaults to the US host', async () => {

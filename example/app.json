@@ -8,7 +8,7 @@
     "ios": { "supportsTablet": true, "bundleIdentifier": "com.retainwise.example" },
     "android": { "package": "com.retainwise.example", "permissions": ["android.permission.RECORD_AUDIO"] },
     "plugins": [
-      ["expo-audio", { "microphonePermission": "Record a voice note to answer a survey, if you choose to." }]
+      ["expo-audio", { "microphonePermission": "To answer a survey with a voice note. It is sent with your answer and written out as text." }]
     ]
   }
 }

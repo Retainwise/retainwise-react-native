@@ -2,9 +2,10 @@ import { SDK_VERSION } from './core/http';
 import { RetainwiseClient, type RetainwiseConfig, type ShowOptions } from './core/client';
 import type { Listener, RetainwiseEvent, Subscription, Survey, Traits } from './core/types';
 import { defaultStorage, deviceInfo, onForeground } from './native/platform';
+import { recordings } from './native/recordings';
 
 /** The one client of the app. The provider, the hooks and the imperative API all use it. */
-export const client = new RetainwiseClient({ storage: defaultStorage, device: deviceInfo, onForeground });
+export const client = new RetainwiseClient({ storage: defaultStorage, device: deviceInfo, onForeground, recordings });
 
 /**
  * The imperative API. Safe to call from anywhere, at any time: calls made before configure are queued.

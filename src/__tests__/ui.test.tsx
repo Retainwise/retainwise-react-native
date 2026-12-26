@@ -28,6 +28,41 @@ function one(q: Question, over: Partial<Survey> = {}): Survey {
 
 const user = () => userEvent.setup();
 
+describe('privacy notice and consent', () => {
+  it('shows the company line and a link to its notice, in the survey language', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as any);
+    await setup(one({ id: 'y', type: 'yesno', text: 'Nützlich?' }, {
+      locale: 'de', appearance: { powered_by: false, privacy: { url: 'https://tidewell.io/privacy', text: 'Wir verbessern damit unseren Kaffee.' } }
+    }));
+    const link = await screen.findByRole('link', { name: 'Wir verbessern damit unseren Kaffee. Datenschutzhinweis' });
+    await user().press(link);
+    expect(open).toHaveBeenCalledWith('https://tidewell.io/privacy');
+    open.mockRestore();
+  });
+
+  it('shows nothing when there is no notice, or its link is not https', async () => {
+    await setup(one({ id: 'y', type: 'yesno', text: 'Useful?' }));
+    expect(await screen.findByText('Useful?')).toBeOnTheScreen();
+    expect(screen.queryByTestId('rw-privacy')).toBeNull();
+    await setup(one({ id: 'y2', type: 'yesno', text: 'Helpful?' }, { appearance: { privacy: { url: 'javascript:alert(1)' } } }));
+    expect(await screen.findByText('Helpful?')).toBeOnTheScreen();
+    expect(screen.queryByTestId('rw-privacy')).toBeNull();
+  });
+
+  it('a no to the consent question ends the survey: thanks, and only the no is sent', async () => {
+    const h = await setup(survey({ questions: [
+      { id: 'consent', type: 'yesno', text: 'Can we use your answers to improve our service?', required: true, logic: [{ op: 'eq', value: 'no', goto: 'bye' }] } as Question,
+      { id: 'score', type: 'nps', text: 'How likely?', required: true },
+      { id: 'bye', type: 'thanks', text: 'Thank you!' }
+    ] }));
+    await user().press(await screen.findByRole('radio', { name: 'No' }));
+    expect(await screen.findByText('Thank you!')).toBeOnTheScreen();
+    await settle(h.client);
+    expect(h.saves()).toHaveLength(1);
+    expect(h.saves()[0]).toMatchObject({ answers: { consent: 'no' }, completed: true });
+  });
+});
+
 describe('rendering every question type', () => {
   it('NPS: personal text, eleven choices, a tap answers and moves on', async () => {
     const h = await setup(survey(), { traits: { first_name: 'Ana' } });

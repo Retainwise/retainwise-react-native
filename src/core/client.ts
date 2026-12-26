@@ -5,6 +5,7 @@ import { KEYS, MemoryStorage, Store, type Storage } from './storage';
 import { post, RetainwiseHttpError, type FetchLike } from './http';
 import { SurveySession, type AnswerResult } from './session';
 import { anonId, flat } from './util';
+import { VoiceUploads, type Recordings, type VoiceClip } from './voice';
 
 export const DEFAULT_API_HOST = 'https://api.retainwise.io';
 
@@ -52,6 +53,8 @@ export interface ClientDeps {
   fetch?: FetchLike;
   /** Calls fn whenever the app comes back to the foreground; returns an unsubscribe function. */
   onForeground?: (fn: () => void) => () => void;
+  /** Sends and deletes recordings. Without it no voice notes are offered. */
+  recordings?: Recordings;
   now?: () => number;
   logger?: (...args: unknown[]) => void;
 }
@@ -89,7 +92,7 @@ const LANG_RE = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i;
  * failure, many times. Nothing here throws into the app; failures are logged only with debug on.
  */
 export class RetainwiseClient {
-  private deps: Required<Omit<ClientDeps, 'onForeground' | 'logger'>> & Pick<ClientDeps, 'onForeground' | 'logger'>;
+  private deps: Required<Omit<ClientDeps, 'onForeground' | 'recordings' | 'logger'>> & Pick<ClientDeps, 'onForeground' | 'recordings' | 'logger'>;
   private cfg: (RetainwiseConfig & { apiHost: string }) | null = null;
   private store: Store | null = null;
   private ready = false;
@@ -116,6 +119,7 @@ export class RetainwiseClient {
   private retryStep = 0;
   private failedDisplays = new Set<string>();
   private unForeground: (() => void) | null = null;
+  private voice: VoiceUploads | null = null;
 
   constructor(deps: ClientDeps = {}) {
     const g: any = typeof globalThis !== 'undefined' ? globalThis : {};
@@ -124,6 +128,7 @@ export class RetainwiseClient {
       device: deps.device || (() => ({ platform: 'unknown' })),
       fetch: deps.fetch || ((url, init) => g.fetch(url, init)),
       onForeground: deps.onForeground,
+      recordings: deps.recordings,
       now: deps.now || (() => Date.now()),
       logger: deps.logger
     };
@@ -275,7 +280,7 @@ export class RetainwiseClient {
 
   /** Send answers kept from an earlier failure now (also happens on launch and when the app returns). */
   flush(): void {
-    this.run(() => { this.retryStep = 0; this.deliverOutbox(); });
+    this.run(() => { this.retryStep = 0; this.deliverOutbox(); if (this.voice) this.voice.send(); });
   }
 
   // ------------------------------------------------------------------ for the UI layer and tests
@@ -290,20 +295,31 @@ export class RetainwiseClient {
   get configured(): boolean { return !!this.cfg; }
   get apiHost(): string { return (this.cfg && this.cfg.apiHost) || DEFAULT_API_HOST; }
   get voiceNotes(): boolean { return !!(this.cfg && this.cfg.voiceNotes); }
+  /** Offer voice notes now: switched on, and the server takes recordings (once it says no, people type instead). */
+  get takesVoice(): boolean { return this.voiceNotes && !!this.deps.recordings && (!this.voice || this.voice.takesVoice); }
   get debug(): boolean { return !!(this.cfg && this.cfg.debug); }
   /** The current anonymous id and user id (null before configure has loaded). */
   get identity(): { anonymousId: string | null; userId: string | null } { return { anonymousId: this.anon, userId: this.user }; }
   /** Answers waiting to be sent (after a network error or 5xx). */
   get unsent(): number { return this.outbox.length; }
+  /** Voice notes still on the phone, waiting to be sent. */
+  get unsentVoiceNotes(): number { return this.voice ? this.voice.count : 0; }
   /** Resolves when every network call queued so far has finished. */
   idle(): Promise<void> { return this.chain.then(() => undefined, () => undefined); }
 
-  /** The person answered question i of the open survey (undefined = skipped). */
-  answer(session: SurveySession, i: number, value: AnswerValue | undefined): AnswerResult {
+  /**
+   * The person answered question i of the open survey (undefined = skipped). clip: the recording of a voice note, when
+   * the answer has its label (voiceAnswer). It is sent once the answer is saved, never before, then deleted.
+   */
+  answer(session: SurveySession, i: number, value: AnswerValue | undefined, clip?: VoiceClip | null): AnswerResult {
     const res = session.answer(i, value);
     try {
-      if (!session.preview) this.saveResponse(session, res.completed);
       const q = session.questions[i];
+      if (clip) {
+        if (this.voice && !session.preview && !this.off) this.voice.add(clip, session.responseId, q.id); // before the save, whose reply says how to send it
+        else if (this.deps.recordings) this.deps.recordings.remove(clip.uri);
+      }
+      if (!session.preview) this.saveResponse(session, res.completed);
       this.emit(res.completed ? 'completed' : 'answered', { surveyId: session.survey.id, responseId: session.responseId, questionId: q && q.id });
       if (res.next < 0) this.closeSurvey(true, session);
     } catch (e) { this.log('answer failed', e); }
@@ -349,11 +365,18 @@ export class RetainwiseClient {
       this.who = store.json<{ language?: string; country?: string }>(KEYS.set) || {};
       const box = store.json<OutboxEntry[]>(KEYS.outbox);
       this.outbox = Array.isArray(box) ? box.filter((e) => e && typeof e.id === 'string' && e.body && typeof e.body === 'object') : [];
+      if (this.deps.recordings) {
+        this.voice = new VoiceUploads({
+          store, files: this.deps.recordings, now: this.deps.now, to: () => ({ host: this.apiHost, key: this.cfg!.key }),
+          log: (...a) => this.log(...a), waiting: (id) => this.outbox.some((e) => e.id === id)
+        });
+      }
       this.ready = true;
       const queued = this.pending;
       this.pending = [];
       for (const fn of queued) this.safely(fn);
       if (this.outbox.length) this.deliverOutbox();
+      if (this.voice) this.voice.send();
       try {
         if (this.deps.onForeground) this.unForeground = this.deps.onForeground(() => this.foreground());
       } catch (e) { this.log(e); }
@@ -366,6 +389,7 @@ export class RetainwiseClient {
     if (!this.ready || this.off) return;
     this.retryStep = 0;
     if (this.outbox.length) this.deliverOutbox();
+    if (this.voice) this.voice.send();
   }
 
   private run(fn: () => void): void {
@@ -574,9 +598,10 @@ export class RetainwiseClient {
         if (now - e.at > OUTBOX_MAX_AGE || e.n >= OUTBOX_MAX_TRIES) { this.drop(e, 'too old'); continue; }
         const seq = e.seq;
         try {
-          await this.call(cfg.apiHost, cfg.key, 'responses', e.body);
+          const reply = await this.call(cfg.apiHost, cfg.key, 'responses', e.body);
           this.retryStep = 0;
           this.settle(e.id, seq);
+          if (this.voice) this.voice.answered(e.id, e.body, reply);
         } catch (err) {
           if (err instanceof RetainwiseHttpError && !err.retryable) {
             if (err.status === 422 && err.field === 'display_id' && e.body.display_id) {
@@ -607,6 +632,7 @@ export class RetainwiseClient {
     const i = this.outbox.indexOf(e);
     if (i >= 0) this.outbox.splice(i, 1);
     this.persistOutbox();
+    if (this.voice) this.voice.answered(e.id, e.body, null);
     this.log('answers dropped:', why);
   }
 
@@ -625,6 +651,7 @@ export class RetainwiseClient {
     this.retryTimer = null;
     if (this.unForeground) { try { this.unForeground(); } catch (e) { /* ignore */ } }
     this.unForeground = null;
+    if (this.voice) this.voice.stop();
     this.hosts.clear();
     this.listeners.clear();
   }

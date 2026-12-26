@@ -5,14 +5,15 @@
  *
  *   php -S 127.0.0.1:8351 -t public public/index.php          (from the repo root)
  *   RETAINWISE_LIVE=1 RETAINWISE_KEY=pk_test_… [RETAINWISE_API=http://127.0.0.1:8351] [RETAINWISE_SURVEY=<web survey key>]
- *     [RETAINWISE_MOBILE_SURVEY=<key of a survey with the mobile channel>] npm run test:live
+ *     [RETAINWISE_MOBILE_SURVEY=<key of a survey with the mobile channel>]
+ *     [RETAINWISE_VOICE_FILE=<an .m4a, sent with its first voice question>] npm run test:live
  *
  * RETAINWISE_LIVE_MOBILE=1 also checks the mobile eligibility fields (platform, screen…), which need a server with
  * the mobile changes from docs/SDK.md.
  */
 declare const process: { env: Record<string, string | undefined> };
 
-import { MemoryStorage, RetainwiseClient, type AnswerValue, type DeviceInfo, type Question, type SurveySession } from '../core';
+import { MemoryStorage, RetainwiseClient, type AnswerValue, type DeviceInfo, type Question, type SurveySession, voiceAnswer } from '../core';
 
 const live = process.env.RETAINWISE_LIVE === '1';
 const d = live ? describe : describe.skip;
@@ -114,6 +115,43 @@ d('live server', () => {
     const ios: DeviceInfo = { platform: 'ios', osVersion: '19.1', appVersion: '1.0.0', device: 'phone', languages: ['en-US'] };
     const seen = await answerFlow(key, ios, 'Settings');
     for (const x of seen) expect(x.body).toMatchObject({ platform: 'ios', screen: 'Settings' });
+  });
+
+  it('a voice note: the answer is saved, then the server takes its recording', async () => {
+    const file = process.env.RETAINWISE_VOICE_FILE;
+    const key = process.env.RETAINWISE_MOBILE_SURVEY;
+    if (!file || !key) { console.log('RETAINWISE_VOICE_FILE and RETAINWISE_MOBILE_SURVEY not set: skipping'); return; }
+    const sent: number[] = [];
+    const removed: string[] = [];
+    const ios: DeviceInfo = { platform: 'ios', osVersion: '19.1', appVersion: '1.0.0', device: 'phone', languages: ['en-US'] };
+    const c = new RetainwiseClient({
+      fetch: fetch as any, storage: new MemoryStorage(), device: () => ios,
+      recordings: { // Node stands in for the phone's file upload
+        send: async (url, headers, uri) => {
+          const r = await fetch(url, { method: 'POST', headers, body: require('fs').readFileSync(uri) });
+          sent.push(r.status);
+          return { status: r.status, json: await r.json() };
+        },
+        remove: (uri) => { removed.push(uri); }
+      }
+    });
+    let session: SurveySession | null = null;
+    c.attach((s) => { session = s || session; });
+    c.configure({ key: KEY, apiHost: API, voiceNotes: true });
+    c.identify('rn-live-voice-' + Date.now(), { name: 'Dana Reyes' });
+    c.show(key, { force: true });
+    await drain(c);
+    const s = session as unknown as SurveySession;
+    for (let i = s.first(); i >= 0 && s.questions[i].type !== 'thanks';) {
+      const q = s.questions[i];
+      i = q.voice ? c.answer(s, i, voiceAnswer('Too slow', 6), { uri: file, peaks: [10, 60, 100, 40] }).next : c.answer(s, i, sample(q)).next;
+    }
+    await drain(c);
+    for (let n = 0; n < 50 && c.unsentVoiceNotes; n++) await new Promise<void>((r) => setTimeout(() => r(), 100));
+    expect(sent).toEqual([201]);
+    expect(removed).toEqual([file]);
+    expect(c.takesVoice).toBe(true);
+    c.destroy();
   });
 
   const mobile = process.env.RETAINWISE_LIVE_MOBILE === '1' ? it : it.skip;

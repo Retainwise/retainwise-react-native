@@ -23,7 +23,8 @@ export const KEYS = {
   set: 'retainwise_set',
   session: 'retainwise_session',
   first: 'retainwise_first',
-  outbox: 'retainwise_outbox'
+  outbox: 'retainwise_outbox',
+  voice: 'retainwise_voice'
 } as const;
 
 /**

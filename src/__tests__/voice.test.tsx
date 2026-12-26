@@ -1,6 +1,7 @@
 import { Linking } from 'react-native';
 import { act, render, screen, userEvent } from '@testing-library/react-native';
 import { MemoryStorage, RetainwiseClient, type Survey } from '../core';
+import { recordings as native } from '../native/recordings';
 import { RetainwiseSurveys } from '../ui/RetainwiseSurveys';
 import { fakeFetch, IOS, KEY, settle, survey } from './helpers';
 
@@ -9,24 +10,39 @@ const audio = {
   perm: { granted: true, canAskAgain: true } as { granted: boolean; canAskAgain: boolean },
   stopped: 0,
   modes: [] as Array<Record<string, unknown>>,
+  options: null as any,
   played: 0
 };
 jest.mock('expo-audio', () => {
   const recorder = {
     uri: null as string | null,
-    prepareToRecordAsync: jest.fn(async () => undefined),
+    prepareToRecordAsync: jest.fn(async () => { recorder.uri = 'file:///cache/rec.m4a'; }),
     record: jest.fn(),
-    stop: jest.fn(async () => { recorder.uri = 'file:///cache/rec.m4a'; audio.stopped++; })
+    stop: jest.fn(async () => { audio.stopped++; })
   };
   return {
     RecordingPresets: { HIGH_QUALITY: { extension: '.m4a' }, LOW_QUALITY: { extension: '.m4a' } },
-    useAudioRecorder: () => recorder,
+    useAudioRecorder: (o: unknown) => { audio.options = o; return recorder; },
     useAudioRecorderState: () => ({ isRecording: false, durationMillis: 0, metering: -20 }),
     requestRecordingPermissionsAsync: jest.fn(async () => audio.perm),
     setAudioModeAsync: jest.fn(async (m: Record<string, unknown>) => { audio.modes.push(m); }),
     createAudioPlayer: jest.fn(() => ({ play: () => { audio.played++; }, pause: jest.fn(), seekTo: jest.fn(), release: jest.fn(), currentTime: 0, duration: 12, playing: true }))
   };
 }, { virtual: true });
+
+const sentFiles: Array<{ url: string; headers: Record<string, string>; uri: string }> = [];
+const removed: string[] = [];
+const recordings = {
+  send: async (url: string, headers: Record<string, string>, uri: string) => { sentFiles.push({ url, headers, uri }); return { status: 201, json: {} }; },
+  remove: (uri: string) => { removed.push(uri); }
+};
+beforeAll(() => { jest.spyOn(native, 'remove').mockImplementation(recordings.remove); }); // the recorder deletes through this one
+/** The server's reply to a save: a token for each voice note in it. */
+const reply = (body: any) => {
+  const voice: Record<string, string> = {};
+  for (const k of Object.keys(body.answers || {})) if (/Voice note \(/.test(body.answers[k])) voice[k] = '1700000000.tok_en-';
+  return Object.keys(voice).length ? { voice } : {};
+};
 
 const made: RetainwiseClient[] = [];
 afterEach(() => { while (made.length) made.pop()!.destroy(); });
@@ -40,8 +56,8 @@ const voiceSurvey: Survey = survey({
 });
 
 async function setup(voiceNotes: boolean) {
-  const f = fakeFetch((p) => (p === 'surveys/eligible' ? { status: 200, json: { survey: voiceSurvey } } : { status: 200, json: {} }));
-  const client = new RetainwiseClient({ fetch: f.fetch as any, device: () => IOS, storage: new MemoryStorage() });
+  const f = fakeFetch((p, body) => (p === 'surveys/eligible' ? { status: 200, json: { survey: voiceSurvey } } : { status: 200, json: p === 'responses' ? reply(body) : {} }));
+  const client = new RetainwiseClient({ fetch: f.fetch as any, device: () => IOS, storage: new MemoryStorage(), recordings });
   made.push(client);
   await render(<RetainwiseSurveys client={client} />);
   client.configure({ key: KEY, voiceNotes });
@@ -50,7 +66,7 @@ async function setup(voiceNotes: boolean) {
 }
 
 describe('voice notes', () => {
-  beforeEach(() => { audio.perm = { granted: true, canAskAgain: true }; audio.stopped = 0; audio.modes = []; audio.played = 0; });
+  beforeEach(() => { audio.perm = { granted: true, canAskAgain: true }; audio.stopped = 0; audio.modes = []; audio.played = 0; audio.options = null; sentFiles.length = 0; removed.length = 0; });
 
   it('no button unless the app switches voice notes on', async () => {
     await setup(false);
@@ -58,10 +74,18 @@ describe('voice notes', () => {
     expect(screen.queryByRole('button', { name: 'Record a voice note' })).not.toBeOnTheScreen();
   });
 
-  it('records, reviews and sends "Voice note (0:12)" as text; the audio never leaves the device', async () => {
+  it('records AAC in one channel at 32 kbps: under the server\'s 990 KB for 2 minutes, and nothing a browser can\'t play', async () => {
+    await setup(true);
+    await screen.findByRole('button', { name: 'Record a voice note' });
+    expect(audio.options).toMatchObject({ extension: '.m4a', numberOfChannels: 1, bitRate: 32000, isMeteringEnabled: true,
+      android: { outputFormat: 'mpeg4', audioEncoder: 'aac' }, ios: { outputFormat: 'aac ' } });
+    expect(audio.options.android.extension).toBeUndefined();
+  });
+
+  it('records, reviews and sends "Voice note (0:12)" as text, then the recording, and deletes it', async () => {
     const h = await setup(true);
     const user = userEvent.setup();
-    expect(await screen.findByText('Your voice note goes to Orbitly with your answer.')).toBeOnTheScreen();
+    expect(await screen.findByText('Your voice note goes to Orbitly with your answer and is written out as text.')).toBeOnTheScreen();
     const submit = screen.getByRole('button', { name: 'Submit' });
     expect(submit).toBeDisabled();
 
@@ -86,12 +110,23 @@ describe('voice notes', () => {
     expect(audio.played).toBe(1);
 
     await user.type(screen.getByLabelText('What should we improve?'), 'Search is slow');
+    expect(sentFiles).toEqual([]); // nothing leaves the phone before they send
     await user.press(submit);
     await screen.findByText('Thanks!');
     await settle(h.client);
     const sent = h.saves()[0];
     expect(sent.answers).toEqual({ why: 'Search is slow\n\nVoice note (0:12)' });
     expect(JSON.stringify(sent)).not.toContain('file://');
+    expect(sentFiles).toHaveLength(1);
+    const url = new URL(sentFiles[0].url);
+    expect(url.pathname).toBe('/api/v1/responses/voice');
+    expect(url.searchParams.get('response')).toBe(sent.id);
+    expect(url.searchParams.get('question')).toBe('why');
+    expect(url.searchParams.get('token')).toBe('1700000000.tok_en-');
+    expect(url.searchParams.get('peaks')!.split(',')).toHaveLength(48);
+    expect(sentFiles[0]).toMatchObject({ uri: 'file:///cache/rec.m4a', headers: { 'Content-Type': 'audio/mp4', 'X-Retainwise-Key': KEY, 'X-Retainwise-Client': 'react-native/0.2.0' } });
+    expect(removed).toEqual(['file:///cache/rec.m4a']);
+    expect(h.client.unsentVoiceNotes).toBe(0);
   });
 
   it('deleting the recording returns to the button', async () => {
@@ -109,6 +144,8 @@ describe('voice notes', () => {
     }
     expect(await screen.findByRole('button', { name: 'Record a voice note' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    expect(removed).toEqual(['file:///cache/rec.m4a']);
+    expect(sentFiles).toEqual([]);
   });
 
   it('a refused microphone (no more prompts) points to Settings; typing still works', async () => {
@@ -134,5 +171,27 @@ describe('voice notes', () => {
     await settle(h.client);
     expect(audio.stopped).toBe(1);
     expect(audio.modes.pop()).toMatchObject({ allowsRecording: false });
+    expect(removed).toEqual(['file:///cache/rec.m4a']);
+    expect(sentFiles).toEqual([]);
+  });
+
+  it('closing the survey with a recording not sent deletes it', async () => {
+    const h = await setup(true);
+    const user = userEvent.setup();
+    let now = 5_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await user.press(await screen.findByRole('button', { name: 'Record a voice note' }));
+      now += 3_000;
+      await user.press(await screen.findByRole('button', { name: 'Stop recording' }));
+      await screen.findByRole('button', { name: 'Play voice note' });
+    } finally {
+      clock.mockRestore();
+    }
+    await user.press(screen.getByRole('button', { name: 'Close survey' }));
+    await settle(h.client);
+    expect(removed).toEqual(['file:///cache/rec.m4a']);
+    expect(sentFiles).toEqual([]);
+    expect(h.saves()).toEqual([]);
   });
 });
